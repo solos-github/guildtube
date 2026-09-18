@@ -5,6 +5,8 @@
 GuildTube verwendet einen separaten Player-Prozess auf Basis von **libmpv**, **yt-dlp** und **Deno**. Dadurch werden die Multimedia-Komponenten nicht direkt in `Gw.exe` geladen.
 
 ## Features
+<img width="1199" height="929" alt="image" src="https://github.com/user-attachments/assets/02396ce0-ad57-4b82-9729-6ee51b081b73" />
+
 
 - YouTube-Videos direkt innerhalb von Guild Wars abspielen
 - Wiedergabe durch Eingabe einer URL und `Enter`
