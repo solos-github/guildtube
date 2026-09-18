@@ -4,8 +4,15 @@
 
 GuildTube verwendet einen separaten Player-Prozess auf Basis von **libmpv**, **yt-dlp** und **Deno**. Dadurch werden die Multimedia-Komponenten nicht direkt in `Gw.exe` geladen.
 
+Guildtools läuft unter Linux und Windows
+
+Link zu youtube:
+
+https://www.youtube.com/watch?v=tY76DjZAVMU
+
 ## Features
-<img width="1199" height="929" alt="image" src="https://github.com/user-attachments/assets/02396ce0-ad57-4b82-9729-6ee51b081b73" />
+
+<img width="800" height="600" alt="image" src="https://github.com/user-attachments/assets/02396ce0-ad57-4b82-9729-6ee51b081b73" />
 
 
 - YouTube-Videos direkt innerhalb von Guild Wars abspielen
@@ -22,8 +29,6 @@ GuildTube verwendet einen separaten Player-Prozess auf Basis von **libmpv**, **y
 - Skalierende Bedienelemente
 - Wiedergabe kann in den Hintergrund gelegt werden
 - Separater GuildTube-Player-Prozess
-- Browser-Fallback
-- Runtime kann zusammen mit dem Plugin bereitgestellt werden
 
 ## Architektur
 
