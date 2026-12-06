@@ -17,6 +17,7 @@ https://www.youtube.com/watch?v=tY76DjZAVMU
 
 - YouTube-Videos direkt innerhalb von Guild Wars abspielen
 - Wiedergabe durch Eingabe einer URL und `Enter`
+- YouTube-Suche: Suchbegriff statt URL eingeben, Trefferliste mit Thumbnail, Titel, Kanal und Dauer; Klick startet das Video
 - YouTube-Playlist-Unterstützung
 - Vorheriges / nächstes Video
 - Play / Pause / Stop

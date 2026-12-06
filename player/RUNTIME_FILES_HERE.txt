@@ -1,0 +1,14 @@
+Lege VOR dem Build diese vier fertigen Runtime-Dateien direkt in diesen Ordner:
+
+  GuildTubePlayer.exe   (x64)
+  libmpv-2.dll          (x64)
+  yt-dlp.exe
+  deno.exe
+
+Das Buildscript baut oder veraendert diese Dateien NICHT.
+Es bettet exakt diese vier Dateien als RCDATA in GuildTube.dll ein.
+
+Zur Laufzeit extrahiert GuildTube.dll sie automatisch nach:
+  plugins\GuildTubeRuntime\
+
+Die Archive (.zip/.7z) selbst werden nicht eingebettet; die Dateien muessen entpackt vorliegen.
