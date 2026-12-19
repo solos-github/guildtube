@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -28,6 +29,24 @@
 namespace {
     int g_module_anchor = 0;
     constexpr wchar_t kRuntimeBundleVersion[] = L"0.9.8.9";
+
+    // Tiny shutdown trace: the last line in guildtube-terminate.log shows how far the
+    // shutdown got before Guild Wars / GWToolbox crashed. Never throws, never blocks.
+    std::wstring g_trace_path;
+
+    void Trace(const char* text, const bool truncate = false)
+    {
+        if (g_trace_path.empty()) return;
+        const HANDLE file = CreateFileW(g_trace_path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr, truncate ? CREATE_ALWAYS : OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return;
+        char line[256];
+        const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "[%llu] %s\r\n",
+            static_cast<unsigned long long>(GetTickCount64()), text);
+        DWORD written = 0;
+        if (n > 0) WriteFile(file, line, static_cast<DWORD>(n), &written, nullptr);
+        CloseHandle(file);
+    }
 
     HMODULE GetPluginModule()
     {
@@ -199,6 +218,9 @@ struct GuildTube::Impl {
     std::thread search_thread;
     std::atomic<bool> search_running{false};
     std::atomic<bool> search_cancel{false};
+    std::atomic<bool> search_finished{true};     // worker thread has left SearchWorker()
+    std::atomic<bool> terminating{false};        // GWToolbox called SignalTerminate()
+    ULONGLONG terminate_deadline = 0;
     HANDLE search_process = nullptr;
     float volume = 45.0f;
     std::string status = "YouTube-URL eingeben und Play druecken.";
@@ -249,13 +271,14 @@ struct GuildTube::Impl {
         ShowOverlayFor(1.0);
     }
 
-    ~Impl() { Shutdown(); }
+    ~Impl() { Trace("~Impl begin"); Shutdown(); Trace("~Impl end"); }
 
     void ResolvePaths()
     {
         plugin_dir = GetPluginDirectory();
         runtime_dir = plugin_dir / L"GuildTubeRuntime";
         player_exe = runtime_dir / L"GuildTubePlayer.exe";
+        g_trace_path = (runtime_dir / L"guildtube-terminate.log").wstring();
     }
 
     bool ExtractResourceFile(const int resource_id, const std::filesystem::path& destination)
@@ -497,11 +520,42 @@ struct GuildTube::Impl {
         }
         if (search_thread.joinable()) search_thread.join();
         search_running = false;
+        search_finished = true;
         search_cancel = false;
+    }
+
+    // Non-blocking part of the shutdown, called from GuildTube::SignalTerminate().
+    // Only signals; GWToolbox then polls CanTerminateNow() and finally calls Terminate().
+    void BeginTerminate()
+    {
+        if (terminating.exchange(true)) return;
+        Trace("SignalTerminate: BeginTerminate", true);
+        terminate_deadline = GetTickCount64() + 4000;
+        search_cancel = true;
+        {
+            std::lock_guard<std::mutex> lock(search_mutex);
+            if (search_process) TerminateProcess(search_process, 1);
+        }
+        if (shared && command_event && PlayerRunning()) {
+            SendCommand(GuildTubeIpc::Command::Shutdown);
+        }
+    }
+
+    bool CanTerminateNow() const
+    {
+        if (!terminating) return true;
+        if (GetTickCount64() >= terminate_deadline) { Trace("CanTerminate: deadline reached"); return true; } // Terminate() forces the rest
+        const bool done = search_finished && !PlayerRunning();
+        if (done) Trace("CanTerminate: search + player finished");
+        return done;
     }
 
     void SearchWorker(const std::string query, const std::filesystem::path ytdlp_exe, const std::filesystem::path work_dir)
     {
+        struct FinishedGuard {
+            std::atomic<bool>& flag;
+            ~FinishedGuard() { flag = true; }
+        } finished_guard{search_finished};
         std::string error_line;
         std::vector<SearchResult> found;
         bool started = false;
@@ -749,6 +803,7 @@ struct GuildTube::Impl {
             search_status = "Suche laeuft...";
         }
         search_running = true;
+        search_finished = false;
         search_thread = std::thread([this, query, ytdlp_exe] { SearchWorker(query, ytdlp_exe, runtime_dir); });
     }
 
@@ -1357,6 +1412,7 @@ struct GuildTube::Impl {
 
     void Draw(IDirect3DDevice9* device, bool* visible)
     {
+        if (terminating) return;
         ReleaseDeadTextures();
         const bool compact_now = compact_playback_ui && playback_active;
         if (compact_now && fullscreen) {
@@ -1455,6 +1511,7 @@ struct GuildTube::Impl {
 
     void ProcessDeferredShutdown()
     {
+        if (terminating) return;
         if (!shutdown_requested) return;
         shutdown_requested = false;
         Shutdown();
@@ -1462,7 +1519,9 @@ struct GuildTube::Impl {
 
     void Shutdown()
     {
+        Trace("Shutdown: begin");
         CancelSearch();
+        Trace("Shutdown: search cancelled");
         {
             std::lock_guard<std::mutex> lock(search_mutex);
             RetireResultTexturesLocked();
@@ -1470,19 +1529,26 @@ struct GuildTube::Impl {
             search_status.clear();
         }
         ReleaseDeadTextures();
+        Trace("Shutdown: thumbnail textures released");
         if (wic) {
             wic->Release();
             wic = nullptr;
         }
+        Trace("Shutdown: WIC released");
         if (shared && PlayerRunning()) {
             SendCommand(GuildTubeIpc::Command::Shutdown);
             WaitForSingleObject(player_process.hProcess, 1500);
+            // Never leave the helper behind when the plugin is unloaded.
+            if (PlayerRunning()) TerminateProcess(player_process.hProcess, 0);
         }
         if (player_process.hThread) CloseHandle(player_process.hThread);
         if (player_process.hProcess) CloseHandle(player_process.hProcess);
         ZeroMemory(&player_process, sizeof(player_process));
+        Trace("Shutdown: player handles closed");
         CloseIpc();
+        Trace("Shutdown: IPC closed");
         ReleaseTexture();
+        Trace("Shutdown: end");
     }
 };
 
@@ -1493,7 +1559,10 @@ DLLAPI ToolboxPlugin* ToolboxPluginInstance()
 }
 
 GuildTube::GuildTube() : impl_(std::make_unique<Impl>()) {}
-GuildTube::~GuildTube() = default;
+GuildTube::~GuildTube()
+{
+    Trace("~GuildTube");
+}
 
 void GuildTube::Initialize(ImGuiContext* ctx, const ImGuiAllocFns allocator_fns, const HMODULE toolbox_dll)
 {
@@ -1504,11 +1573,33 @@ void GuildTube::Initialize(ImGuiContext* ctx, const ImGuiAllocFns allocator_fns,
 
 void GuildTube::SignalTerminate()
 {
-    impl_->Shutdown();
+    // Destruction chain of GWToolbox: SignalTerminate -> (CanTerminate) -> Terminate -> destructor.
+    // Only signal here and never block the game thread; Terminate() does the final cleanup.
+    impl_->BeginTerminate();
+    Trace("SignalTerminate: before ToolboxUIPlugin::SignalTerminate");
     ToolboxUIPlugin::SignalTerminate();
+    Trace("SignalTerminate: end");
 }
 
-bool GuildTube::CanTerminate() { return true; }
+bool GuildTube::CanTerminate()
+{
+    static bool first_call = true;
+    if (first_call) {
+        first_call = false;
+        Trace("CanTerminate: first call");
+    }
+    // Always ready: SignalTerminate has already told the player and the search thread to stop,
+    // Terminate() waits for them (a few hundred ms at most) and cleans up.
+    return true;
+}
+
+void GuildTube::Terminate()
+{
+    Trace("Terminate: begin");
+    impl_->Shutdown();
+    ToolboxUIPlugin::Terminate();
+    Trace("Terminate: end");
+}
 
 void GuildTube::Update(float)
 {

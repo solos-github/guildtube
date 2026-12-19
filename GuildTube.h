@@ -13,6 +13,7 @@ public:
     void Initialize(ImGuiContext* ctx, ImGuiAllocFns allocator_fns, HMODULE toolbox_dll) override;
     void SignalTerminate() override;
     bool CanTerminate() override;
+    void Terminate() override;
     void Update(float delta) override;
     void Draw(IDirect3DDevice9* device) override;
 
